@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
-import { MapPin, Eye, Trash2, Search, Plus, Upload, X, Loader2, Locate, Pencil, Zap, Check } from 'lucide-react'
+import { MapPin, Eye, Trash2, Search, Plus, Upload, X, Loader2, Locate, Pencil, Zap, Check, QrCode, Download } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import imageCompression from 'browser-image-compression'
+import { QRCodeCanvas } from 'qrcode.react'
 
 export default function Billboards() {
     const [billboards, setBillboards] = useState([])
@@ -10,6 +11,7 @@ export default function Billboards() {
     const [showModal, setShowModal] = useState(false)
     const [uploading, setUploading] = useState(false)
     const [locating, setLocating] = useState(false)
+    const [qrBillboardId, setQrBillboardId] = useState(null)
 
     // Form State
     const [form, setForm] = useState({
@@ -26,13 +28,11 @@ export default function Billboards() {
         discount: '',
         image_target_url: '',
         physical_width: '1.0',
-        cloud_anchor_id: '',
         glb_asset_url: '',
         website_url: '',
         business_logo_url: '',
         media_url: ''
     })
-    const [imageFile, setImageFile] = useState(null)
     const [logoFile, setLogoFile] = useState(null)
     const [targetFile, setTargetFile] = useState(null)
     const [glbFile, setGlbFile] = useState(null)
@@ -97,12 +97,6 @@ export default function Billboards() {
         setLoading(false)
     }
 
-    const handleFileChange = (e) => {
-        if (e.target.files && e.target.files[0]) {
-            setImageFile(e.target.files[0])
-        }
-    }
-
     const handleGetLocation = () => {
         if (!navigator.geolocation) {
             return alert('Geolocation is not supported by your browser')
@@ -161,25 +155,10 @@ export default function Billboards() {
             if (!user) throw new Error('You must be logged in')
 
             // --- Phase 0: Image Compression ---
-            const compressedImage = await (imageFile ? compressImage(imageFile) : null);
             const compressedTarget = await (targetFile ? compressImage(targetFile) : null);
 
-            let publicUrl = null
-            // 1. Upload Banner Image
-            if (compressedImage) {
-                const fileExt = compressedImage.name.split('.').pop()
-                const fileName = `${Date.now()}-banner.${fileExt}`
-                const { error: uploadError } = await supabase.storage
-                    .from('billboards')
-                    .upload(`media/${fileName}`, compressedImage)
-
-                if (uploadError) throw uploadError
-                const { data: urlData } = supabase.storage.from('billboards').getPublicUrl(`media/${fileName}`)
-                publicUrl = urlData.publicUrl
-            }
-
             let targetUrl = null
-            // 2. Upload AR Target
+            // 1. Upload AR Target
             if (compressedTarget) {
                 const fileExt = compressedTarget.name.split('.').pop()
                 const fileName = `${Date.now()}-target.${fileExt}`
@@ -193,7 +172,7 @@ export default function Billboards() {
             }
 
             let glbUrl = null
-            // 3. Upload GLB Asset
+            // 2. Upload GLB Asset
             if (glbFile) {
                 const fileName = `${Date.now()}-model.glb`
                 const { error: glbError } = await supabase.storage
@@ -206,7 +185,7 @@ export default function Billboards() {
             }
 
             let logoUrl = null
-            // 4. Upload Business Logo
+            // 3. Upload Business Logo
             if (logoFile) {
                 const fileExt = logoFile.name.split('.').pop()
                 const fileName = `${Date.now()}-logo.${fileExt}`
@@ -219,11 +198,10 @@ export default function Billboards() {
                 logoUrl = logoData.publicUrl
             }
 
-            // Detect Media Type
-            const media_type = imageFile?.type?.startsWith('video/') ? 'video' : 'image';
+            const media_type = 'image';
 
             // --- Phase 1: ATOMIC TRANSACTION (RPC) ---
-            const finalMediaUrl = publicUrl || form.media_url;
+            const finalMediaUrl = form.media_url;
             const finalTargetUrl = targetUrl || form.image_target_url;
             const finalGlbUrl = glbUrl || form.glb_asset_url;
             const finalLogoUrl = logoUrl || form.business_logo_url;
@@ -238,7 +216,7 @@ export default function Billboards() {
                 p_category: form.category,
                 p_image_target_url: finalTargetUrl,
                 p_physical_width: parseFloat(form.physical_width || '1.0'),
-                p_cloud_anchor_id: form.cloud_anchor_id || null,
+                p_cloud_anchor_id: null,
                 p_glb_asset_url: finalGlbUrl,
                 p_media_type: media_type,
                 p_business_name: form.business,
@@ -257,7 +235,13 @@ export default function Billboards() {
 
             // --- Phase 2: Finalization ---
             await fetchBillboards()
-            alert(editingId ? 'Ad updated successfully! 🚀' : 'Ad published successfully! 🎊')
+            
+            // Show QR code for the newly created/updated billboard
+            if (billboardId && !editingId) {
+                setQrBillboardId(billboardId)
+            } else {
+                alert(editingId ? 'Ad updated successfully! 🚀' : 'Ad published successfully! 🎊')
+            }
             setShowModal(false)
             resetForm()
 
@@ -270,8 +254,7 @@ export default function Billboards() {
     }
 
     const resetForm = () => {
-        setForm({ title: '', business: '', category: 'Retail', city: 'Mardan', latitude: '', longitude: '', full_description: '', contact: '', features: '', hours: '', discount: '', image_target_url: '', physical_width: '1.0', cloud_anchor_id: '', glb_asset_url: '', website_url: '', business_logo_url: '', media_url: '' })
-        setImageFile(null)
+        setForm({ title: '', business: '', category: 'Retail', city: 'Mardan', latitude: '', longitude: '', full_description: '', contact: '', features: '', hours: '', discount: '', image_target_url: '', physical_width: '1.0', glb_asset_url: '', website_url: '', business_logo_url: '', media_url: '' })
         setLogoFile(null)
         setTargetFile(null)
         setGlbFile(null)
@@ -294,7 +277,6 @@ export default function Billboards() {
             discount: billboard.discount || '',
             physical_width: billboard.physical_width || '1.0',
             image_target_url: billboard.image_target_url || '',
-            cloud_anchor_id: billboard.cloud_anchor_id || '',
             glb_asset_url: billboard.glb_asset_url || '',
             website_url: billboard.website_url || '',
             business_logo_url: billboard.business_logo_url || '',
@@ -404,6 +386,9 @@ export default function Billboards() {
                                         </span>
                                     </td>
                                     <td style={{ padding: '1rem', textAlign: 'right' }}>
+                                        <button className="btn" style={{ color: 'var(--accent)', padding: '0.5rem', marginRight: '0.5rem' }} onClick={() => setQrBillboardId(item.id)} title="Download QR Code">
+                                            <QrCode size={18} />
+                                        </button>
                                         <button className="btn" style={{ color: 'var(--primary)', padding: '0.5rem', marginRight: '0.5rem' }} onClick={() => handleEdit(item)}>
                                             <Pencil size={18} />
                                         </button>
@@ -540,39 +525,6 @@ export default function Billboards() {
                                         </div>
 
                                         <div>
-                                            <label className="text-sm text-muted">Ad Creative (Image shown in AR)</label>
-                                            <div
-                                                style={{
-                                                    border: '2px dashed var(--border)',
-                                                    borderRadius: '12px',
-                                                    padding: '1.5rem',
-                                                    textAlign: 'center',
-                                                    cursor: 'pointer',
-                                                    background: 'rgba(0,0,0,0.2)',
-                                                    transition: 'all 0.2s ease',
-                                                    borderColor: imageFile ? 'var(--success)' : 'var(--border)',
-                                                    marginBottom: '1rem'
-                                                }}
-                                                onClick={() => document.getElementById('adUpload').click()}
-                                                onMouseOver={e => e.currentTarget.style.borderColor = 'var(--primary)'}
-                                                onMouseOut={e => e.currentTarget.style.borderColor = imageFile ? 'var(--success)' : 'var(--border)'}
-                                            >
-                                                {imageFile ? (
-                                                    <div style={{ color: 'var(--success)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem' }}>
-                                                        <Check size={20} />
-                                                        <span className="text-sm font-medium">{imageFile.name}</span>
-                                                    </div>
-                                                ) : (
-                                                    <>
-                                                        <Upload className="mx-auto text-muted" style={{ display: 'block', margin: '0 auto 0.5rem auto' }} />
-                                                        <span className="text-muted text-sm">Upload Ad Image / Photo</span>
-                                                    </>
-                                                )}
-                                                <input id="adUpload" type="file" accept="image/*" hidden onChange={handleFileChange} />
-                                            </div>
-                                        </div>
-
-                                        <div>
                                             <label className="text-sm text-muted">AR Target Image (Physical Board Photo)</label>
                                             <div
                                                 style={{
@@ -617,16 +569,6 @@ export default function Billboards() {
                                         </div>
 
                                         <h4 style={{ margin: '1rem 0 0.5rem 0', color: 'var(--text-muted)', fontSize: '0.875rem', textTransform: 'uppercase', letterSpacing: '0.05em' }}>3D Spatial Data</h4>
-                                        <div>
-                                            <label className="text-sm text-muted">Cloud Anchor ID (Generated by App)</label>
-                                            <input
-                                                value={form.cloud_anchor_id}
-                                                onChange={e => setForm({ ...form, cloud_anchor_id: e.target.value })}
-                                                placeholder="rv-anchor-xxxxxxx"
-                                                style={{ border: '1px solid var(--accent)', color: 'var(--accent)' }}
-                                            />
-                                            <p className="text-xs text-muted" style={{ marginTop: '0.25rem' }}>This ID connects the billboard to its 3D physical location.</p>
-                                        </div>
                                         <div>
                                             <label className="text-sm text-muted">3D Model (.glb) - Max 5MB</label>
                                             <div
@@ -700,6 +642,49 @@ export default function Billboards() {
                                 </button>
                             </div>
                         </form>
+                    </div>
+                </div>
+            )}
+
+            {/* QR Code Modal */}
+            {qrBillboardId && (
+                <div style={{ position: 'fixed', inset: 0, background: 'rgba(3, 3, 3, 0.94)', zIndex: 2, padding: '2rem', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <div className="card" style={{ width: '100%', maxWidth: '400px', background: '#1e293b', padding: '2rem', textAlign: 'center' }}>
+                        <button onClick={() => setQrBillboardId(null)} style={{ position: 'absolute', top: '1rem', right: '1rem', background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}><X size={24} /></button>
+                        
+                        <h3 style={{ margin: '0 0 0.5rem 0', color: 'var(--primary)', textShadow: '0 0 10px rgba(139, 92, 246, 0.3)' }}>Your QR Code</h3>
+                        <p className="text-muted text-sm" style={{ marginBottom: '1.5rem' }}>Print this and stick it on the physical billboard</p>
+                        
+                        <div style={{ background: 'white', padding: '1rem', borderRadius: '12px', display: 'inline-block', marginBottom: '1.5rem' }}>
+                            <QRCodeCanvas 
+                                id={`qr-${qrBillboardId}`}
+                                value={`billboardar://billboard/${qrBillboardId}`}
+                                size={200}
+                                level="H"
+                                includeMargin={true}
+                            />
+                        </div>
+                        
+                        <button 
+                            className="btn btn-primary" 
+                            style={{ width: '100%', justifyContent: 'center', gap: '0.5rem' }}
+                            onClick={() => {
+                                const canvas = document.getElementById(`qr-${qrBillboardId}`)
+                                if (canvas && canvas instanceof HTMLCanvasElement) {
+                                    const link = document.createElement('a')
+                                    link.download = `billboard-qr-${qrBillboardId}.png`
+                                    link.href = canvas.toDataURL('image/png')
+                                    link.click()
+                                } else {
+                                    alert('QR canvas not ready yet. Please try again.')
+                                }
+                            }}
+                        >
+                            <Download size={18} />
+                            Download QR Code
+                        </button>
+                        
+                        <p className="text-xs text-muted" style={{ marginTop: '1rem', opacity: 0.7 }}>Deep link: billboardar://billboard/{qrBillboardId}</p>
                     </div>
                 </div>
             )}
